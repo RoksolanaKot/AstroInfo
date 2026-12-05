@@ -1,0 +1,14 @@
+[theme]
+base = "dark"
+primaryColor = "#7dd3fc"
+backgroundColor = "#080d1b"
+secondaryBackgroundColor = "#101a30"
+textColor = "#e8eefc"
+font = "sans serif"
+
+[theme.sidebar]
+backgroundColor = "#101a30"
+secondaryBackgroundColor = "#142440"
+
+[server]
+maxMessageSize = 500
