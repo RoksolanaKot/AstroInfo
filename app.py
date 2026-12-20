@@ -1,6 +1,6 @@
-
 import re
 import json
+import gzip
 import time
 import threading
 from datetime import date
@@ -17,16 +17,19 @@ import streamlit.components.v1 as components
 MPC_API = "https://data.minorplanetcenter.net/api/list"
 MPC_OBSERVATIONS_API = "https://data.minorplanetcenter.net/api/get-obs"
 MPC_OBSERVATORY_CODES_API = "https://data.minorplanetcenter.net/api/obscodes"
+MPC_NUMBERED_DISCOVERIES_URL = "https://minorplanetcenter.net/Extended_Files/numberedmps.json.gz"
+WGSBN_LATEST_CORRIGENDA_URL = "https://wgsbn-iau.org/files/corrigenda/latest.json"
+WGSBN_COIAS_CORRIGENDA_URL = "https://wgsbn-iau.org/files/corrigenda/V005/WGSBNBull_V005_017.json"
 JPL_QUERY_API = "https://ssd-api.jpl.nasa.gov/sbdb_query.api"
 
 MPC_PAGE_SIZE = 50000
 JPL_PAGE_SIZE = 50000
 
-#Czas na nawiązanie połączenia, czas oczekiwania na odp (w sek)
+#czas na nawiązanie połączenia, czas oczekiwania na odp (w sek)
 REQUEST_TIMEOUT = (10, 60)
 CACHE_TTL = 24 * 60 * 60
 
-#Limit MPC do 5 zapytań/s - odstęp 0.25s i lock 
+#limit MPC do 5 zapytań/s - odstęp 0.25s i lock 
 MPC_REQUEST_INTERVAL = 0.25
 _MPC_REQUEST_LOCK = threading.Lock()
 _MPC_LAST_REQUEST_TIME = 0.0
@@ -37,7 +40,7 @@ MONTHS = [
     "September", "October", "November", "December"
 ]
 
-#Kody półmiesięcy w MPC format (1-15, 16-31)
+#kody półmiesięcy w MPC format (1-15, 16-31)
 MPC_CODES = {
     1: ("A", "B"),
     2: ("C", "D"),
@@ -219,7 +222,7 @@ def render_3d_orbit_with_export(
     export_height=1400,
     export_scale=2
 ):
-    """Render orbity 3D do PNG"""
+    """render 3D orbit to PNG"""
 
     safe_filename = re.sub(
         r"[^A-Za-z0-9_-]+",
@@ -388,7 +391,7 @@ def apply_zoom_limits(
     y_min,
     y_max
 ):
-    """blokowanie powiększania i przesuwania (poza początkowy zakres osi)"""
+    """restrict plot (zooming and panning)"""
 
     fig.update_xaxes(
         minallowed=x_min,
@@ -496,7 +499,7 @@ def request_mpc_json(payload):
 #MPC - obserwacje odkrywcze i observatory codes
 
 def pace_mpc_api_requests():
-    """limit MPC API do 5 zapytań/sek"""
+    """MPC API limit (max 5req/s)"""
     global _MPC_LAST_REQUEST_TIME
     with _MPC_REQUEST_LOCK:
         now = time.monotonic()
@@ -508,7 +511,7 @@ def pace_mpc_api_requests():
 
 @st.cache_data(ttl=CACHE_TTL, show_spinner=False)
 def get_mpc_discovery_observation(designation, fallback_designation=None):
-    """download inicjującej obs - najpierw ADES_DF (disc), fallback na obs80"""
+    """Fetch discovery observation from MPC (ADES_DF first, OBS80 fallback)."""
     #najpierw provisional, potem permanent design
     candidates = [str(designation).strip()]
     if fallback_designation is not None:
@@ -531,7 +534,7 @@ def get_mpc_discovery_observation(designation, fallback_designation=None):
         }
 
     def extract_from_obs80(obs80_data):
-        """pobieranie - obserwacja odkrywcza z OBS80"""
+        """OBS80 lines - fetching disc station"""
         if isinstance(obs80_data, str):
             observation_lines = obs80_data.splitlines()
         elif isinstance(obs80_data, list):
@@ -648,7 +651,7 @@ def get_mpc_discovery_observation(designation, fallback_designation=None):
 
 @st.cache_data(ttl=CACHE_TTL, show_spinner=False)
 def get_mpc_observatory_codes():
-    """pobieranie listy MPC observatories (obs codes)"""
+    """fetch list of MPC obs codes"""
     pace_mpc_api_requests()
     response = requests.get(
         MPC_OBSERVATORY_CODES_API,
@@ -668,86 +671,331 @@ def get_mpc_observatory_codes():
     return data
 
 
-def get_month_observatory_discoveries(month_df, progress=None, status=None):
-    """ranking obserwatoriów (odkrycia w danym miesiącu) - liczenie po obs codes"""
-    if month_df.empty or "designation" not in month_df.columns:
-        return pd.DataFrame(), 0, 0
+@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+def get_mpc_numbered_discoveries():
+    response = requests.get(
+        MPC_NUMBERED_DISCOVERIES_URL,
+        timeout=REQUEST_TIMEOUT,
+        headers={
+            "User-Agent": "AstroInfo/2.0",
+            "Accept": "application/gzip, application/json"
+        }
+    )
+    response.raise_for_status()
 
-    designation_to_permid = {}
+    raw = response.content
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+
+    try:
+        payload = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RuntimeError("MPC NumberedMPs returned an invalid JSON file.") from error
+
+    #number w key'u słownika, bo w rekordzie nie ma permid
+    if isinstance(payload, dict):
+        for wrapper_key in ("data", "results", "numbered_minor_planets", "numberedmps", "records"):
+            wrapped = payload.get(wrapper_key)
+            if isinstance(wrapped, (dict, list)):
+                payload = wrapped
+                break
+
+    numbered = {}
+    if isinstance(payload, dict):
+        iterable = payload.items()
+    elif isinstance(payload, list):
+        iterable = []
+        for record in payload:
+            if not isinstance(record, dict):
+                continue
+            number = (
+                record.get("permid") or record.get("number")
+                or record.get("minor_planet_number")
+            )
+            if number is not None:
+                iterable.append((number, record))
+    else:
+        iterable = []
+
+    for number_raw, record in iterable:
+        if not isinstance(record, dict):
+            continue
+        number = str(number_raw).strip()
+        if number.endswith(".0") and number[:-2].isdigit():
+            number = number[:-2]
+        if not number.isdigit():
+            continue
+
+        #discovery_site to nazwa observatory a Discovery_date - data bez time
+
+        site = str(record.get("Discovery_site") or "").strip()
+        discovery_date = str(record.get("Discovery_date") or "").strip()
+        #discoverer tylko z dedykowanych pól - nie z Discovery_site
+        discoverer_values = []
+        for key in ("Discoverer", "Discoverers", "Discoverer(s)", "discoverer", "discoverers"):
+            value = record.get(key)
+            if isinstance(value, list):
+                discoverer_values.extend(str(item).strip() for item in value if str(item).strip())
+            elif value is not None and str(value).strip():
+                discoverer_values.append(str(value).strip())
+        numbered[number] = {
+            "permid": number,
+            "observatory_name": site,
+            "obstime": discovery_date,
+            "discoverer": "; ".join(dict.fromkeys(discoverer_values)),
+            "source": "MPC NumberedMPs"
+        }
+
+    if not numbered:
+        raise RuntimeError(
+            "MPC numberedmps.json.gz was downloaded, but no numbered records "
+            "with permanent-number keys could be read."
+        )
+    return numbered
+
+
+def _normalise_observatory_name(value):
+    """normalize name - comparison"""
+    return re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
+
+
+@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+def get_wgsbn_discoverer_corrections():
+    """fetch disc corrections from WGSBN"""
+    urls = [WGSBN_COIAS_CORRIGENDA_URL, WGSBN_LATEST_CORRIGENDA_URL]
+    corrections = {}
+    errors = []
+
+    for url in urls:
+        try:
+            response = requests.get(
+                url,
+                timeout=REQUEST_TIMEOUT,
+                headers={"User-Agent": "AstroInfo/2.0", "Accept": "application/json"}
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except (requests.RequestException, ValueError) as error:
+            errors.append(f"{url}: {error}")
+            continue
+
+        if isinstance(payload, dict):
+            for wrapper in ("data", "results", "corrigenda", "records"):
+                if isinstance(payload.get(wrapper), (list, dict)):
+                    payload = payload[wrapper]
+                    break
+
+        if isinstance(payload, dict):
+            records = list(payload.values())
+        elif isinstance(payload, list):
+            records = payload
+        else:
+            records = []
+
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            raw_number = record.get("mp_number") or record.get("permid") or record.get("number")
+            if raw_number is None:
+                continue
+            number = str(raw_number).strip()
+            if number.endswith(".0") and number[:-2].isdigit():
+                number = number[:-2]
+            if not number.isdigit():
+                continue
+
+            names = []
+            for key, value in record.items():
+                if re.fullmatch(r"updated_discoverer_\d+", str(key)):
+                    if isinstance(value, list):
+                        names.extend(str(item).strip() for item in value if str(item).strip())
+                    elif value is not None and str(value).strip():
+                        names.append(str(value).strip())
+            if names:
+                corrections[number] = "; ".join(dict.fromkeys(names))
+
+    if not corrections and errors:
+        raise RuntimeError("Could not retrieve WGSBN discoverer corrections: " + " | ".join(errors))
+    return corrections
+
+
+def _get_permid(value):
+    if value is None or pd.isna(value):
+        return ""
+    result = str(value).strip()
+    if result.endswith(".0") and result[:-2].isdigit():
+        result = result[:-2]
+    return result if result.isdigit() else ""
+
+
+def get_month_discovery_rankings(month_df, progress=None, status=None):
+    """2 different ranks - provisional and numbered"""
+    empty = pd.DataFrame()
+    if month_df.empty or "designation" not in month_df.columns:
+        return empty, empty, empty, empty, 0, 0
+
+    rows = {}
     for _, row in month_df.iterrows():
         designation = normalize_designation(row.get("designation"))
-        permid = str(row.get("permid") or "").strip()
         if designation:
-            designation_to_permid[designation] = permid if permid.isdigit() else None
+            rows[designation] = _get_permid(row.get("permid"))
 
-    designations = list(dict.fromkeys(
-        normalize_designation(value)
-        for value in month_df["designation"].dropna().tolist()
-        if normalize_designation(value)
-    ))
+    #podział populacji - przed request.
+    numbered_designations = sorted(
+        [designation for designation, permid in rows.items() if permid],
+        key=mpc_chronological_sort_key
+    )
+    provisional_designations = sorted(
+        [designation for designation, permid in rows.items() if not permid],
+        key=mpc_chronological_sort_key
+    )
+    total = len(numbered_designations) + len(provisional_designations)
 
-    discovery_records = []
+    numbered_data = {}
+    numbered_load_error = None
+    if numbered_designations:
+        try:
+            numbered_data = get_mpc_numbered_discoveries()
+        except (requests.RequestException, ValueError, RuntimeError, KeyError, TypeError) as error:
+            numbered_load_error = error
+
+    wgsbn_discoverers = {}
+    wgsbn_load_error = None
+    if numbered_designations:
+        try:
+            wgsbn_discoverers = get_wgsbn_discoverer_corrections()
+        except (requests.RequestException, ValueError, RuntimeError, KeyError, TypeError) as error:
+            wgsbn_load_error = error
+
+    provisional_status = {}
+    provisional_records = {}
+    numbered_status = {}
+    numbered_records = {}
     failed_requests = 0
 
-    total = len(designations)
-    for index, designation in enumerate(designations, start=1):
+    #numbered: MPC NumberedMPs i korekty WGSBN
+    for index, designation in enumerate(numbered_designations, start=1):
+        permid = rows[designation]
+        if numbered_load_error is not None:
+            numbered_status[designation] = "MPC NumberedMPs query failed"
+            failed_requests += 1
+        else:
+            base = numbered_data.get(permid)
+            if base is None:
+                numbered_status[designation] = "Not found in MPC NumberedMPs register"
+            else:
+                discoverer = (
+                    wgsbn_discoverers.get(permid)
+                    or base.get("discoverer", "")
+                )
+                numbered_records[designation] = {
+                    "permid": permid,
+                    "discoverer": discoverer,
+                    "site": base.get("observatory_name", ""),
+                    "date": base.get("obstime", ""),
+                    "source": "WGSBN corrigenda" if permid in wgsbn_discoverers else base.get("source", "MPC NumberedMPs")
+                }
+                if discoverer:
+                    numbered_status[designation] = "Discoverer identified"
+                elif wgsbn_load_error is not None:
+                    numbered_status[designation] = "Discoverer unavailable (WGSBN source could not be checked)"
+                else:
+                    numbered_status[designation] = "Discoverer not present in retrieved official data"
+
+        done = index
+        if progress is not None and (done % 10 == 0 or done == total):
+            progress.progress(done / max(total, 1), text=f"Checking numbered discovery credits: {done:,}/{total:,}")
+
+    #provisional - ADES disc i OBS80
+    for offset, designation in enumerate(provisional_designations, start=1):
         try:
-            record = get_mpc_discovery_observation(
-                designation,
-                designation_to_permid.get(designation)
-            )
+            record = get_mpc_discovery_observation(designation)
             if record:
-                discovery_records.append(record)
+                provisional_records[designation] = record
+                provisional_status[designation] = "Confirmed MPC discovery record"
+            else:
+                provisional_status[designation] = "No usable MPC discovery record"
         except (requests.RequestException, ValueError, RuntimeError, KeyError, TypeError):
+            provisional_status[designation] = "MPC query failed"
             failed_requests += 1
 
-        if progress is not None and (index % 10 == 0 or index == total):
-            progress.progress(
-                index / max(total, 1),
-                text=f"Checking MPC discovery records: {index:,}/{total:,}"
-            )
+        done = len(numbered_designations) + offset
+        if progress is not None and (done % 10 == 0 or done == total):
+            progress.progress(done / max(total, 1), text=f"Checking provisional discovery records: {done:,}/{total:,}")
+        if status is not None and (done % 50 == 0 or done == total):
+            status.info(f"Discovery records checked: {done:,}/{total:,} | numbered: {len(numbered_designations):,} | provisional: {len(provisional_designations):,} | failed: {failed_requests:,}")
 
-        if status is not None and (index % 50 == 0 or index == total):
-            status.info(
-                f"MPC discovery observations checked: {index:,}/{total:,} | "
-                f"usable discovery records: {len(discovery_records):,} | "
-                f"requests failed after retries: {failed_requests:,}"
-            )
+    needs_obscodes = any(record.get("obscode") for record in provisional_records.values())
+    observatories = get_mpc_observatory_codes() if needs_obscodes else {}
 
-    if not discovery_records:
-        return pd.DataFrame(), failed_requests, total
-
-    observatories = get_mpc_observatory_codes()
-    rows = []
-    for record in discovery_records:
-        code = record["obscode"]
-        metadata = observatories.get(code, {}) if isinstance(observatories, dict) else {}
+    provisional_details_rows = []
+    for designation in provisional_designations:
+        record = provisional_records.get(designation)
+        if not record:
+            provisional_details_rows.append({
+                "Object": designation,
+                "Observatory": "Not identified",
+                "MPC code": "—",
+                "Discovery date / observation time": "—",
+                "Record status": provisional_status.get(designation, "No usable MPC discovery record")
+            })
+            continue
+        code = str(record.get("obscode") or "").strip()
+        metadata = observatories.get(code, {}) if code and isinstance(observatories, dict) else {}
         if not isinstance(metadata, dict):
             metadata = {}
-        rows.append({
-            "designation": record["designation"],
-            "MPC code": code,
-            "Observatory": (
-                metadata.get("name_utf8")
-                or metadata.get("name")
-                or metadata.get("short_name")
-                or f"Unknown observatory ({code})"
-            ),
-            "Discovery observation time": record["obstime"]
+        name = (metadata.get("name_utf8") or metadata.get("name") or metadata.get("short_name") or f"Unknown observatory ({code})") if code else "Not identified"
+        provisional_details_rows.append({
+            "Object": designation,
+            "Observatory": name,
+            "MPC code": code or "—",
+            "Discovery date / observation time": record.get("obstime") or "—",
+            "Record status": provisional_status.get(designation, "Confirmed MPC discovery record")
         })
 
-    details = pd.DataFrame(rows).drop_duplicates(
-        subset=["designation"], keep="first"
-    )
+    numbered_details_rows = []
+    for designation in numbered_designations:
+        record = numbered_records.get(designation, {})
+        numbered_details_rows.append({
+            "Object": designation,
+            "Permanent number": rows[designation],
+            "Discoverer / survey": record.get("discoverer") or "Not available in retrieved official data",
+            "Discovery site": record.get("site") or "—",
+            "Discovery date": record.get("date") or "—",
+            "Record status": numbered_status.get(designation, "No official record")
+        })
 
-    ranking = (
-        details.groupby(["MPC code", "Observatory"], as_index=False)
-        .agg(Discoveries=("designation", "nunique"))
-        .sort_values(["Discoveries", "Observatory"], ascending=[False, True])
-        .reset_index(drop=True)
-    )
+    provisional_details = pd.DataFrame(provisional_details_rows)
+    numbered_details = pd.DataFrame(numbered_details_rows)
 
-    return ranking, failed_requests, total
+    provisional_confirmed = provisional_details[
+        provisional_details["Record status"] == "Confirmed MPC discovery record"
+    ] if not provisional_details.empty else empty
+    if provisional_confirmed.empty:
+        provisional_ranking = empty
+    else:
+        provisional_ranking = (
+            provisional_confirmed.groupby(["MPC code", "Observatory"], as_index=False)
+            .agg(Discoveries=("Object", "nunique"))
+            .sort_values(["Discoveries", "Observatory"], ascending=[False, True])
+            .reset_index(drop=True)
+        )
+
+    numbered_confirmed = numbered_details[
+        numbered_details["Record status"] == "Discoverer identified"
+    ] if not numbered_details.empty else empty
+    if numbered_confirmed.empty:
+        numbered_ranking = empty
+    else:
+        numbered_ranking = (
+            numbered_confirmed.groupby("Discoverer / survey", as_index=False)
+            .agg(Discoveries=("Object", "nunique"))
+            .sort_values(["Discoveries", "Discoverer / survey"], ascending=[False, True])
+            .reset_index(drop=True)
+        )
+
+    return provisional_ranking, provisional_details, numbered_ranking, numbered_details, failed_requests, total
+
 
 #funkcje pomocnicze
 
@@ -784,7 +1032,7 @@ def normalize_designation(value):
 
 @st.cache_data(ttl=CACHE_TTL, show_spinner=False)
 def get_mpc_identifier_record(identifier):
-    """Pobieranie primary i secondary design dla id z MPC"""
+    """Fetch primary and secondary design from MPC"""
     identifier = str(identifier or "").strip()
     if not identifier:
         return None
@@ -810,7 +1058,6 @@ def get_mpc_identifier_record(identifier):
 
     record = payload.get(identifier)
     if not isinstance(record, dict):
-        #API zmienia czasem wielkość liter i spacje w kluczu
         record = next(
             (value for key, value in payload.items()
              if normalize_designation(key) == normalize_designation(identifier)
@@ -824,7 +1071,7 @@ def get_mpc_identifier_record(identifier):
 
 
 def designation_matches_month(designation, year, month):
-    """czy jest provisional design w danym miesiącu"""
+    """check - is there a provisional design in a selected month"""
     designation = normalize_designation(designation)
     return any(
         designation_matches(designation, int(year), code)
@@ -834,7 +1081,7 @@ def designation_matches_month(designation, year, month):
 
 @st.cache_data(ttl=CACHE_TTL, show_spinner=False)
 def get_jpl_object_by_designation(designation):
-    """pobieranie danych z JPL API po designation z MPC"""
+    """download data from JPL SBDB API (mpc design)"""
     designation = normalize_designation(designation)
     if not designation:
         return None
@@ -920,7 +1167,7 @@ def get_jpl_object_by_designation(designation):
 
 
 def get_secondary_month_search_result(search_term, year, month):
-    """dopasuj obiekt po primary design gdy secondary design pasuje do wybranego miesiąca"""
+    """match obj by primary design - secondary matches the month"""
     identifier = get_mpc_identifier_record(search_term)
     if not identifier:
         return None
@@ -944,7 +1191,6 @@ def get_secondary_month_search_result(search_term, year, month):
     if row is None:
         return None
 
-    #JPL używa domyslnie number, a AstroInfo primary design i number (permid) traktuje osobno
     row["designation"] = primary
     row["permid"] = str(identifier.get("permid") or row.get("permid") or "") or None
     row["name"] = identifier.get("name") or row.get("name")
@@ -953,7 +1199,7 @@ def get_secondary_month_search_result(search_term, year, month):
 
 
 def get_display_designation(row):
-    """zwraca permid (gdy obiekt ma number), a gdy nie to provisional design"""
+    """returns permid (when numbered) - if not, provisional design"""
     permid = row.get("permid") if hasattr(row, "get") else None
     if permid is not None and not pd.isna(permid):
         permid = str(permid).strip()
@@ -967,14 +1213,14 @@ def get_display_designation(row):
 
 
 def _normalise_display_identifier(value):
-    """ujednolicenie id (porównanie name i design)"""
+    """id normalization"""
     value = re.sub(r"\s+", " ", str(value or "").strip()).upper()
     return value.strip("()[]{} ")
 
 
 def get_display_object_label(row):
     
-    """zwraca design i name (tylko gdy name nie jest powtórzonym provisional design z MPC)"""
+    """displays design & name"""
     designation = get_display_designation(row)
     name = row.get("name") if hasattr(row, "get") else None
 
@@ -996,12 +1242,7 @@ def get_mpc_designation(item):
 
 
 def mpc_year_prefix(year):
-    """Return the unpacked MPC year prefix used in primary provisional designations.
-
-    Since 1925, MPC designations use the four-digit year (e.g. 2026 AA).
-    For 1800-1924, MPC uses the retrospective A-prefix format
-    (e.g. 1801 -> A801, 1908 -> A908, 1924 -> A924).
-    """
+    """MPC prefix for provisional design"""
     year = int(year)
     if 1800 <= year < 1925:
         return f"A{year % 1000:03d}"
@@ -1019,7 +1260,7 @@ def designation_matches(designation, year, code):
 #sortowanie oznaczeń MPC (chronologia)
 
 def mpc_chronological_sort_key(value):
-    """Chronological sort for modern YYYY and historical AYYY MPC designations."""
+    """sort for modern and historic"""
 
 
     designation = normalize_designation(value)
@@ -1032,7 +1273,6 @@ def mpc_chronological_sort_key(value):
     if not match:
         return (1, designation)
 
-    # A-prefix designations encode years 1800-1924: A801 = 1801, A924 = 1924.
     year = int(match.group(1)) if match.group(1) else 1000 + int(match.group(2))
     half_month = match.group(3)
     cycle_letter = match.group(4)
@@ -1216,7 +1456,7 @@ def get_month_discoveries(year, month, progress, status):
 @st.cache_data( ttl=CACHE_TTL, show_spinner=False)
 
 def get_month_class_designations(year, month, list_name):
-    """Returns MPC designations for objects discovered in a given month"""
+    """shows objects discovered in a given month"""
 
     designations = set()
 
@@ -1269,7 +1509,7 @@ def filter_by_mpc_classes(df, year, month, selected_classes):
             )
         )
 
-    # dodatkowe populacje (beta) - elementy orbit/JPL 
+    #dodatkowe populacje (beta) - elementy orbit/JPL 
     a = pd.to_numeric(df["a"], errors="coerce")
     e = pd.to_numeric(df["e"], errors="coerce")
     inclination = pd.to_numeric(df["i"], errors="coerce")
@@ -1292,25 +1532,23 @@ def filter_by_mpc_classes(df, year, month, selected_classes):
     ].copy()
 
 
-# ============================================================
-# JPL SBDB QUERY API
-# ============================================================
+#JPL SBDB query api
 
 @st.cache_data(
     ttl=CACHE_TTL,
     show_spinner=False
 )
 def get_jpl_page(year, code, offset, numbered_ids=(), include_provisional=True):
-    """Fetches the JPL SBDB results page for provisional and/or permament designations"""
+    """fetch the JPL SBDB - provisional and/or permament design"""
 
     conditions = []
 
-    # JPL pdes dla obiektów prowizorycznych: np. "2026 AA" lub historyczne "A924 AA".
+    #JPL pdes - provis design: np "2026 AA" lub hist "A924 AA"
     if include_provisional:
         year_prefix = re.escape(mpc_year_prefix(year))
         conditions.append(f"pdes|RE|^{year_prefix} {code}")
 
-    # Dla ponumerowanych planetoid pole pdes zawiera numer permanentny.
+    #dla ponumerowanych planetoid pole pdes - permanent
     conditions.extend(
         f"pdes|EQ|{number}"
         for number in numbered_ids
@@ -1364,7 +1602,7 @@ def get_jpl_objects(
     progress_start,
     numbered_ids=()
 ):
-    """Download provisional design (raz na half-design) oraz numbered w małych batches (nie dublować)"""
+    """download provisional design (once for half-design) oraz numbered in batches (not double)"""
 
     objects_by_designation = {}
 
@@ -1474,9 +1712,6 @@ def get_month_jpl(year, month, progress, status, mpc_items):
 
     for index, code in enumerate(codes):
         progress_start = 0.52 if index == 0 else 0.76
-
-        # Numery permanentne pobieramy tylko przy pierwszym kodzie.
-        # Zapytanie EQ po numerze nie zależy od kodu półmiesiąca.
         ids_to_search = numbered_ids if index == 0 else ()
 
         objects = get_jpl_objects(year, code, progress,status,progress_start, ids_to_search)
@@ -1891,18 +2126,24 @@ def show_histogram(df, field):
 #q-Q distribution - wykres
 
 def add_plot_class_column(data):
-    """dodanie klas JPl do każdego obiektu na plot"""
+    """adds JPL classes - every object plotted """
     result = data.copy()
+
     if "jpl_class" in result.columns:
-        result["plot_class"] = result["jpl_class"].apply(classify_orbit_for_plot)
+        result["plot_class"] = (
+            result["jpl_class"]
+            .apply(classify_orbit_for_plot)
+            .replace(JPL_CLASS_NAMES_SINGULAR)
+        )
     else:
         result["plot_class"] = "Unclassified"
+
     result["plot_class"] = result["plot_class"].fillna("Unclassified")
     return result
 
 
 def get_plot_class_colors(class_order):
-    """definicja stałych kolorów dla klas JPL na plotcie"""
+    """consistent colors"""
     return {
         label: JPL_CLASS_COLORS.get(
             label, ORBIT_CLASS_COLORS[index % len(ORBIT_CLASS_COLORS)]
@@ -2078,7 +2319,7 @@ def deg2rad(value):
 
 
 def orbit_xyz(a, e, i_deg, Omega_deg, omega_deg, n=120):
-    """heliocentryczne wspoórzędne punktów orbity keplerowskiej - obsługa orbit eliptycznych - (0 <= e < 1, a > 0"""
+    """heliocentric coordinates (keplerian orb) - (0 <= e < 1, a > 0"""
 
     a = float(a)
     e = float(e)
@@ -2101,7 +2342,7 @@ def orbit_xyz(a, e, i_deg, Omega_deg, omega_deg, n=120):
     xp = r * np.cos(nu)
     yp = r * np.sin(nu)
 
-    # Obrót o argument peryhelium, inklinację i długość węzła.
+    #obrót o ω, i, Ω
     x1 = xp * np.cos(omega) - yp * np.sin(omega)
     y1 = xp * np.sin(omega) + yp * np.cos(omega)
 
@@ -2158,27 +2399,42 @@ JPL_CLASS_NAMES = {
     "AST": "Other",
 }
 
+#names do hover info i displayed
+JPL_CLASS_NAMES_SINGULAR = {
+    "Atiras": "Atira",
+    "Atens": "Aten",
+    "Apollos": "Apollo",
+    "Amors": "Amor",
+    "Mars-Crossers": "Mars-Crosser",
+    "Inner Main-Belt Asteroids": "Inner Main-Belt Asteroid",
+    "Main-Belt Asteroids": "Main-Belt Asteroid",
+    "Outer Main-Belt Asteroids": "Outer Main-Belt Asteroid",
+    "Jupiter Trojans": "Jupiter Trojan",
+    "Centaurs": "Centaur",
+    "Trans-Neptunian Objects": "Trans-Neptunian Object",
+    "Other": "Other",
+    "Unclassified": "Unclassified",
+}
 
-# Stała paleta klas JPL - ten sam kolor oznacza tę samą populację na każdym plotcie
+#paleta 
 JPL_CLASS_COLORS = {
-    "Atiras": "#f97316",
-    "Atens": "#fb7185",
-    "Apollos": "#facc15",
-    "Amors": "#a78bfa",
-    "Mars-Crossers": "#34d399",
-    "Inner Main-Belt Asteroids": "#a3e635",
-    "Main-Belt Asteroids": "#60a5fa",
-    "Outer Main-Belt Asteroids": "#2dd4bf",
-    "Jupiter Trojans": "#f472b6",
-    "Centaurs": "#c084fc",
-    "Trans-Neptunian Objects": "#38bdf8",
+    "Atira": "#f97316",
+    "Aten": "#fb7185",
+    "Apollo": "#facc15",
+    "Amor": "#a78bfa",
+    "Mars-Crosser": "#34d399",
+    "Inner Main-Belt Asteroid": "#a3e635",
+    "Main-Belt Asteroid": "#60a5fa",
+    "Outer Main-Belt Asteroid": "#2dd4bf",
+    "Jupiter Trojan": "#f472b6",
+    "Centaur": "#c084fc",
+    "Trans-Neptunian Object": "#38bdf8",
     "Other": "#fda4af",
     "Unclassified": "#94a3b8",
 }
 
 
 def classify_orbit_for_plot(value):
-    """zamiana klas technicznych na czytelne nazwy"""
     if value is None or pd.isna(value) or not str(value).strip():
         return "Unclassified"
 
@@ -2269,9 +2525,7 @@ def create_orbit_visualization(
                 "Other": "Other", "Unclassified": "Unclassified",
                 "Minor Planets": "Minor Planet",
             }
-            # In asteroid profiles, all asteroid traces share one visual
-            # category ("Minor Planets") so the trace can keep a single colour.
-            # The hover label must still use the individual object's JPL class.
+            
             orbit_type_category = (
                 classify_orbit_for_plot(getattr(row, "jpl_class", None))
                 if not color_by_class
@@ -2526,7 +2780,7 @@ def show_asteroid_profile(data, key_prefix, default_designation=None):
         #dla wszystkich plotów
     display_designation = get_display_designation(asteroid)
 
-    # Replace the generic legend entry with the actual designation.
+    #zmiana generic entry na actual design
     asteroid_trace = next(
         (trace for trace in profile_fig.data
          if trace.legendgroup == "class_Minor Planets"),
@@ -2623,6 +2877,7 @@ if st.sidebar.button(
     get_month_class_designations.clear()
     get_jpl_page.clear()
     get_mpc_discovery_observation.clear()
+    get_mpc_numbered_discoveries.clear()
     get_mpc_observatory_codes.clear()
 
     st.rerun()
@@ -2728,205 +2983,141 @@ with dashboard_tab:
     )
 
 
-    #statystyki odkryć - rank observatories
-
+    # statystyki odkryć - dwa niezależne rankingi
     st.divider()
-    st.header("🔭 Observatory Discovery Statistics")
+    st.header("🔭 Discovery Statistics")
     st.markdown(
-        "Ranking of observatories credited in MPC-flagged discovery observations "
-        "for objects discovered in the selected month."
-    )
-    st.caption(
-        "Each asteroid is counted once using its original provisional designation. "
-        "By default, the ranking covers all objects discovered in the month; "
-        "when class filters are active, it covers only the selected populations."
+        "Two separate discovery rankings for the selected month and object classes: "
+        "provisional discoveries by MPC observatory, and numbered minor planets by "
+        "the discoverer/survey credited in official WGSBN/MPC data."
     )
 
-   #domyślnie - cały miesiąc, przy wyborze grupy - ta grupa
-    observatory_source_df = df.copy() if selected_classes else all_df.copy()
-    observatory_filter_id = "|".join(sorted(selected_classes)) if selected_classes else "all"
-    observatory_result_key = (
-        f"observatory_discovery_{int(year)}_{int(month):02d}_{observatory_filter_id}"
-    )
-    observatory_expected_count = (
-        observatory_source_df["designation"].nunique()
-        if "designation" in observatory_source_df.columns else 0
-    )
+    discovery_source_df = df.copy() if selected_classes else all_df.copy()
+    discovery_filter_id = "|".join(sorted(selected_classes)) if selected_classes else "all"
+    discovery_result_key = f"discovery_rankings_{int(year)}_{int(month):02d}_{discovery_filter_id}"
+    expected_objects = discovery_source_df["designation"].nunique() if "designation" in discovery_source_df.columns else 0
 
     st.caption(
-        f"Number of objects used for this ranking: {len(observatory_source_df):,} objects "
-        f"({'selected classes' if selected_classes else 'all classes'})."
+        f"Objects in selected population: {expected_objects:,} "
+        f"({'selected classes' if selected_classes else 'all classes'}). "
+        "Numbered and provisional objects are separated before any discovery lookup."
     )
 
     if st.button(
-        "Generate observatory ranking",
-        key=f"generate_observatory_ranking_{int(year)}_{int(month):02d}_{observatory_filter_id}",
+        "Generate discovery rankings",
+        key=f"generate_discovery_rankings_{int(year)}_{int(month):02d}_{discovery_filter_id}",
         use_container_width=False
     ):
-        observatory_progress_col, observatory_rocket_col = st.columns([20, 1])
-        observatory_progress = observatory_progress_col.progress(
-            0, text="Preparing MPC discovery queries..."
-        )
-        observatory_rocket = observatory_rocket_col.empty()
-        observatory_rocket.markdown(
-            """
-            <div class="rocket-animation">
-                <span class="rocket">🚀</span>
-            </div>
-            """,
+        progress_col, rocket_col = st.columns([20, 1])
+        discovery_progress = progress_col.progress(0, text="Preparing MPC and WGSBN discovery queries...")
+        discovery_rocket = rocket_col.empty()
+        discovery_rocket.markdown(
+            """<div class="rocket-animation"><span class="rocket">🚀</span></div>""",
             unsafe_allow_html=True
         )
-        observatory_status = st.empty()
+        discovery_status = st.empty()
         try:
-            ranking, failed_observatory_queries, checked_objects = get_month_observatory_discoveries(
-                observatory_source_df,
-                progress=observatory_progress,
-                status=observatory_status
+            (provisional_ranking, provisional_details, numbered_ranking,
+             numbered_details, failed_queries, checked_objects) = get_month_discovery_rankings(
+                discovery_source_df, progress=discovery_progress, status=discovery_status
             )
-            st.session_state[observatory_result_key] = {
-                "ranking": ranking,
-                "failed": failed_observatory_queries,
+            st.session_state[discovery_result_key] = {
+                "provisional_ranking": provisional_ranking,
+                "provisional_details": provisional_details,
+                "numbered_ranking": numbered_ranking,
+                "numbered_details": numbered_details,
+                "failed": failed_queries,
                 "checked": checked_objects
             }
-            observatory_progress.empty()
-            observatory_rocket.empty()
-            observatory_status.empty()
         except Exception as error:
-            observatory_progress.empty()
-            observatory_rocket.empty()
-            observatory_status.empty()
-            st.error("Could not retrieve MPC observatory discovery data.")
+            st.error("Could not retrieve MPC/WGSBN discovery data.")
             st.exception(error)
+        finally:
+            discovery_progress.empty()
+            discovery_rocket.empty()
+            discovery_status.empty()
 
-    observatory_result = st.session_state.get(observatory_result_key)
-    if observatory_result is not None:
-        observatory_ranking = observatory_result["ranking"]
-        failed_count = observatory_result["failed"]
-        checked_count = observatory_result["checked"]
+    discovery_result = st.session_state.get(discovery_result_key)
+    if discovery_result is not None:
+        provisional_ranking = discovery_result["provisional_ranking"]
+        provisional_details = discovery_result["provisional_details"]
+        numbered_ranking = discovery_result["numbered_ranking"]
+        numbered_details = discovery_result["numbered_details"]
+        failed_count = discovery_result["failed"]
+        checked_count = discovery_result["checked"]
 
-        if observatory_ranking.empty:
-            st.warning(
-                "No MPC-flagged discovery observations with an observatory code "
-                "were found in the retrieved records."
-            )
+        st.subheader("Provisional discoveries — observatory ranking")
+        st.caption("Only unnumbered objects are included. Each object is credited to the MPC station identified by its discovery observation.")
+        if provisional_ranking.empty:
+            st.info("No confirmed provisional discovery records were found for this selection.")
         else:
-            top_observatories = observatory_ranking.head(15).sort_values(
-                "Discoveries", ascending=True
-            )
+            top = provisional_ranking.head(15).sort_values("Discoveries", ascending=True)
+            fig = px.bar(top, x="Discoveries", y="Observatory", orientation="h", text="Discoveries",
+                         hover_data={"MPC code": True, "Discoveries": True},
+                         color_discrete_sequence=["#38bdf8"])
+            fig.update_traces(textposition="outside", cliponaxis=False,
+                              hovertemplate="<b>%{y}</b><br>MPC code: %{customdata[0]}<br>Discoveries: %{x:,}<extra></extra>")
+            x_max = max(1, float(top["Discoveries"].max()) * 1.15)
+            y_min, y_max = -0.5, len(top) - 0.5
+            fig.update_layout(height=max(420, 32 * len(top) + 100), template="plotly_dark",
+                              paper_bgcolor="#080d1b", plot_bgcolor="#101a30",
+                              font=dict(color="#e8eefc", family="Arial"),
+                              margin=dict(l=20, r=55, t=25, b=35),
+                              xaxis_title="Number of provisional discoveries", yaxis_title="",
+                              showlegend=False, dragmode="pan")
+            fig.update_xaxes(range=[0, x_max], rangemode="tozero", gridcolor="#26385d")
+            fig.update_yaxes(range=[y_min, y_max], showgrid=False, automargin=True)
+            fig = apply_zoom_limits(fig, 0, x_max, y_min, y_max)
+            st.plotly_chart(fig, use_container_width=True, config=PLOTLY_CONFIG,
+                            key=f"provisional_discovery_chart_{int(year)}_{int(month):02d}")
+            st.dataframe(provisional_ranking, use_container_width=True, hide_index=True)
 
-            fig_observatories = px.bar(
-                top_observatories,
-                x="Discoveries",
-                y="Observatory",
-                orientation="h",
-                text="Discoveries",
-                hover_data={"MPC code": True, "Discoveries": True},
-                color_discrete_sequence=["#38bdf8"]
-            )
-            fig_observatories.update_traces(
-                textposition="outside",
-                cliponaxis=False,
-                marker_line_color="#7dd3fc",
-                marker_line_width=0.5,
-                hovertemplate=(
-                    "<b>%{y}</b><br>"
-                    "MPC code: %{customdata[0]}<br>"
-                    "Discoveries: %{x:,}<extra></extra>"
-                )
-            )
-            observatory_x_min = 0
-            observatory_x_max = max(
-                1,
-                float(top_observatories["Discoveries"].max()) * 1.15
-            )
+        st.markdown("**Provisional object details**")
+        st.dataframe(provisional_details, use_container_width=True, hide_index=True)
 
-            observatory_y_min = -0.5
-            observatory_y_max = len(top_observatories) - 0.5
+        st.divider()
+        st.subheader("Numbered minor planets — discoverer / survey ranking")
+        st.caption("Only permanently numbered objects are included. The ranking uses an official discoverer/survey credit when available; it never substitutes the discovery-site name for the discoverer.")
+        if numbered_ranking.empty:
+            st.info("No numbered objects with a discoverer/survey credit were found in the retrieved official data.")
+        else:
+            top = numbered_ranking.head(15).sort_values("Discoveries", ascending=True)
+            fig = px.bar(top, x="Discoveries", y="Discoverer / survey", orientation="h", text="Discoveries",
+                         color_discrete_sequence=["#a78bfa"])
+            fig.update_traces(textposition="outside", cliponaxis=False,
+                              hovertemplate="<b>%{y}</b><br>Numbered discoveries: %{x:,}<extra></extra>")
+            x_max = max(1, float(top["Discoveries"].max()) * 1.15)
+            y_min, y_max = -0.5, len(top) - 0.5
+            fig.update_layout(height=max(420, 32 * len(top) + 100), template="plotly_dark",
+                              paper_bgcolor="#080d1b", plot_bgcolor="#101a30",
+                              font=dict(color="#e8eefc", family="Arial"),
+                              margin=dict(l=20, r=55, t=25, b=35),
+                              xaxis_title="Number of numbered discoveries", yaxis_title="",
+                              showlegend=False, dragmode="pan")
+            fig.update_xaxes(range=[0, x_max], rangemode="tozero", gridcolor="#26385d")
+            fig.update_yaxes(range=[y_min, y_max], showgrid=False, automargin=True)
+            fig = apply_zoom_limits(fig, 0, x_max, y_min, y_max)
+            st.plotly_chart(fig, use_container_width=True, config=PLOTLY_CONFIG,
+                            key=f"numbered_discoverer_chart_{int(year)}_{int(month):02d}")
+            st.dataframe(numbered_ranking, use_container_width=True, hide_index=True)
 
-            fig_observatories.update_layout(
-                height=max(420, 32 * len(top_observatories) + 100),
-                template="plotly_dark",
-                paper_bgcolor="#080d1b",
-                plot_bgcolor="#101a30",
-                font=dict(color="#e8eefc", family="Arial"),
-                margin=dict(l=20, r=55, t=25, b=35),
-                xaxis_title="Number of discovered asteroids",
-                yaxis_title="",
-                showlegend=False,
-                dragmode="pan",
-                hoverlabel=dict(
-                    bgcolor="#142440",
-                    font_color="#ffffff"
-                )
-            )
+        st.markdown("**Numbered object details**")
+        st.dataframe(numbered_details, use_container_width=True, hide_index=True)
 
-            fig_observatories.update_xaxes(
-                range=[observatory_x_min, observatory_x_max],
-                rangemode="tozero",
-                gridcolor="#26385d",
-                zerolinecolor="#526987"
-            )
-
-            fig_observatories.update_yaxes(
-                range=[observatory_y_min, observatory_y_max],
-                showgrid=False,
-                automargin=True
-            )
-
-            fig_observatories = apply_zoom_limits(
-                fig_observatories,
-                observatory_x_min,
-                observatory_x_max,
-                observatory_y_min,
-                observatory_y_max
-            )
-
-            st.plotly_chart(
-                fig_observatories,
-                use_container_width=True,
-                config=PLOTLY_CONFIG,
-                key=f"observatory_chart_{int(year)}_{int(month):02d}"
-            )
-            st.dataframe(
-                observatory_ranking,
-                use_container_width=True,
-                hide_index=True
-            )
-
-        successful_lookup_count = checked_count - failed_count
-        usable_discovery_count = (
-            0 if observatory_ranking.empty
-            else int(observatory_ranking["Discoveries"].sum())
-        )
-        no_record_count = max(0, checked_count - failed_count - usable_discovery_count)
         st.caption(
-            f"Objects in selected population: {observatory_expected_count:,} | "
-            f"Objects checked: {checked_count:,} | "
-            f"Requests that failed: {failed_count:,} | "
-            f"No usable MPC discovery record: {no_record_count:,} | "
-            f"Usable discovery records: {usable_discovery_count:,}"
+            f"Objects checked: {checked_count:,} | Failed requests: {failed_count:,} | "
+            f"Provisional objects: {len(provisional_details):,} | "
+            f"Numbered objects: {len(numbered_details):,}"
         )
 
-    with st.expander("How this ranking is calculated"):
+    with st.expander("How these rankings are calculated"):
         st.markdown(
             """
-            - AstroInfo queries the MPC Observations API using each object's original
-              provisional designation, including objects that now have permanent numbers.
-            - Discovery observations are identified first by the ADES discovery flag (`disc`); when that field is unavailable, the discovery asterisk in column 13 of the classic MPC 80-column record is used.
-            - The observatory is identified by the observation's MPC station code (`stn`) or, in the 80-column fallback, columns 78–80
-              and resolved through the MPC Observatory Codes API.
-            - Each asteroid is assigned to one discovery station and counted only once.
-            - The public observations endpoint provides observation metadata, not the
-              original MPC submission timestamp. Therefore, this chart represents the
-              observatory in the MPC-flagged discovery record; it should not be interpreted
-              as a ranking by the exact time an observation was submitted to MPC.
-            - Every object in the selected population is queried. Objects without
-              an accessible flagged discovery record are reported separately and are
-              not assigned to an observatory in this ranking.
-            - MPC recommends keeping API traffic at or below five requests per second.
-              AstroInfo spaces observation requests and respects the Retry-After header
-              after a rate-limit response to avoid silently losing records during large
-              monthly queries.
+            - **Provisional discoveries:** only objects without a permanent number are processed. AstroInfo checks the ADES discovery flag (`disc`) first and uses the OBS80 discovery asterisk as fallback. The MPC station code is resolved through the MPC Observatory Codes API.
+            - **Numbered minor planets:** only objects with a permanent number are processed. Discovery site and date come from the MPC `numberedmps.json.gz` register. The discoverer/survey is taken only from an explicit discoverer field in the MPC record or from WGSBN corrigenda fields (`updated_discoverer_n`). The site name is never used as a substitute.
+            - **Important data-coverage note:** WGSBN corrigenda are correction files, not a complete discoverer catalogue. The current implementation checks the COIAS-related archival batch and the latest corrigenda file. If no discoverer credit is present in those sources, the object remains visible in the details table as unavailable and is excluded from the numbered ranking. This avoids silently assigning an incorrect programme.
+            - Each object is counted once. The two populations are mutually exclusive.
+            - MPC/WGSBN source data is cached for 24 hours; use the app's cache refresh control to request the latest available data.
             """
         )
 
@@ -3447,13 +3638,23 @@ with orbit_tab:
             with st.expander("Table of objects included in the plot"):
                 orbit_table = selected_orbits.copy()
                 if "jpl_class" in orbit_table.columns:
-                    orbit_table["Orbital class"] = orbit_table[
+                    singular_class_labels = {
+                        "Atiras": "Atira", "Atens": "Aten", "Apollos": "Apollo",
+                        "Amors": "Amor", "Mars-Crossers": "Mars-crosser",
+                        "Inner Main-Belt Asteroids": "Inner Main-Belt Asteroid",
+                        "Main-Belt Asteroids": "Main-Belt Asteroid",
+                        "Outer Main-Belt Asteroids": "Outer Main-Belt Asteroid",
+                        "Jupiter Trojans": "Jupiter Trojan", "Centaurs": "Centaur",
+                        "Trans-Neptunian Objects": "Trans-Neptunian Object",
+                        "Other": "Other", "Unclassified": "Unclassified",
+                    }
+                    orbit_table["Orbit type"] = orbit_table[
                         "jpl_class"
-                    ].apply(classify_orbit_for_plot)
+                    ].apply(classify_orbit_for_plot).replace(singular_class_labels)
 
                 orbit_table_columns = [
                     column for column in [
-                        "designation", "name", "Orbital class",
+                        "designation", "name", "Orbit type",
                         "a", "e", "i", "Omega", "omega", "epoch"
                     ]
                     if column in orbit_table.columns
