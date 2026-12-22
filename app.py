@@ -3124,30 +3124,30 @@ with dashboard_tab:
 
     #ranking - peryhelium
     st.divider()
-    st.header("☀️ Perihelion")
+    st.header("☀️ Perihelion distance (q)")
 
     col1, col2 = st.columns(2)
     with col1:
-        show_ranking(df, "Smallest perihelion", "q", True, "AU")
+        show_ranking(df, "Minimum q", "q", True, "AU")
     with col2:
-        show_ranking(df, "Largest perihelion", "q", False, "AU")
+        show_ranking(df, "Maximum q", "q", False, "AU")
 
     #ranking - aphelium
 
     st.divider()
-    st.header("🌌 Aphelion")
+    st.header("🌌 Aphelion distance (Q)")
     col1, col2 = st.columns(2)
 
     with col1:
-        show_ranking(df, "Smallest aphelion", "Q", True, "AU")
+        show_ranking(df, "Minimum Q", "Q", True, "AU")
     with col2:
-        show_ranking(df,"Largest aphelion", "Q", False, "AU")
+        show_ranking(df,"Maximum Q", "Q", False, "AU")
 
 
     #ranking - magnitudo
 
     st.divider()
-    st.header("✨ Absolute magnitude")
+    st.header("✨ Absolute magnitude (H)")
     col1, col2 = st.columns(2)
     with col1:
         show_ranking(df, "Lowest H value", "H", True, "mag")
@@ -3160,9 +3160,9 @@ with dashboard_tab:
     st.divider()
     st.header("🛰️ Other orbital parameters")
     for field, title, unit in [
-        ("a", "Semi-major axis", "AU"),
-        ("e", "Eccentricity", ""),
-        ("i", "Inclination", "°")
+        ("a", "Semi-major axis (a)", "AU"),
+        ("e", "Eccentricity (e)", ""),
+        ("i", "Inclination (i)", "°")
     ]:
 
         col1, col2 = st.columns(2)
@@ -3175,7 +3175,7 @@ with dashboard_tab:
     #histogramy
 
     st.divider()
-    st.header("📊 Orbital parameter distributions")
+    st.header("📊 Orbital & physical parameter distributions")
     tabs = st.tabs([
         "q - Perihelion",
         "Q - Aphelion",
@@ -3203,14 +3203,14 @@ with dashboard_tab:
 
     st.divider()
     st.header(
-        "🌠 Perihelion–aphelion relationship")
+        "🌠 Perihelion (q) – aphelion (Q) relationship")
     show_scatter_plot(df)
 
 
     #zalezność i-a
 
     st.divider()
-    st.header("Inclination vs. semi-major axis")
+    st.header("Inclination (i) vs. semi-major axis (a)")
     show_orbital_relationship_plot(
         df,
         x_field="a",
@@ -3224,7 +3224,7 @@ with dashboard_tab:
    #zależnosć e-a
 
     st.divider()
-    st.header("Eccentricity vs. semi-major axis")
+    st.header("Eccentricity (e) vs. semi-major axis (a)")
     show_orbital_relationship_plot(
         df,
         x_field="a",
@@ -3729,7 +3729,7 @@ with about_tab:
                 font-size: 14px;
                 margin-bottom: 20px;
             ">
-                AstroInfo Creator | Astronomy Enthusiast | Citizen Scientist | Science Communicator | Asteroid Hunter
+                AstroInfo Creator / Science Communicator / Astronomy Enthusiast / Citizen Scientist / Asteroid Hunter
             </div>
             """,
             unsafe_allow_html=True
@@ -3737,24 +3737,12 @@ with about_tab:
 
         st.markdown(
             """
-            I am a high-school student and citizen scientist from Poland
-            with a strong interest in astronomy, planetary geology,
-            and the exploration of the Solar System.
+            I'm Maria Wicher, an amateur astronomer and citizen scientist from Poland with a strong interest in astronomy and planetary science. My main scientific interests include minor planets, planetary defense and astrobiology. Through several years of involvement in international citizen science projects, I’ve gained experience with observational data (including astrometric and photometric measurements).
 
-            My scientific interests focus particularly on minor planets,
-            asteroid research, planetary defense, astrobiology,
-            and the application of data analysis to astronomical research.
+            AstroInfo is an independent project developed to combine the analysis of small Solar System bodies with data science and interactive visualization. Using data from the Minor Planet Center (MPC) and NASA/JPL SBDB, I've developed an application featuring monthly analysis of minor planet discoveries (across the entire dataset or selected orbit types). The application provides statistical summaries, identifies extreme values and generates discovery rankings for both provisionally designated and numbered objects. It enables exploration of orbital and physical parameter distributions as well. AstroInfo also features an interactive 3D Orbit Viewer, allowing users to visualize individual asteroids and selected groups. 
+            
+            I’m always open to feedback, suggestions and discussions. If you notice any possible bugs, inaccuracies or have ideas for further improvement, I’d really appreciate hearing from you. Feel free to contact me via email (mariajozefinawicher@gmail.com) or on my social media profiles (X, Bluesky or Facebook)
 
-            **AstroInfo** is an independent project I created to explore
-            the population of minor planets discovered in a selected period.
-            By combining data from the Minor Planet Center (MPC) and
-            NASA/JPL Small-Body Database, the application provides tools
-            for statistical analysis, orbital parameter exploration,
-            and three-dimensional visualization of asteroid orbits.
-
-            I developed AstroInfo to make astronomical data easier to
-            explore while improving my programming and scientific
-            data-analysis skills.
             """
         )
 
