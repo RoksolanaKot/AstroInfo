@@ -3740,7 +3740,7 @@ with about_tab:
             I'm Maria Wicher, an amateur astronomer and citizen scientist from Poland with a strong interest in astronomy and planetary science. My main scientific interests include minor planets, planetary defense and astrobiology. Through several years of involvement in international citizen science projects, I’ve gained experience with observational data (including astrometric and photometric measurements).
 
             AstroInfo is an independent project developed to combine the analysis of small Solar System bodies with data science and interactive visualization. Using data from the Minor Planet Center (MPC) and NASA/JPL SBDB, I've developed an application featuring monthly analysis of minor planet discoveries (across the entire dataset or selected orbit types). The application provides statistical summaries, identifies extreme values and generates discovery rankings for both provisionally designated and numbered objects. It enables exploration of orbital and physical parameter distributions as well. AstroInfo also features an interactive 3D Orbit Viewer, allowing users to visualize individual asteroids and selected groups. 
-            
+
             I’m always open to feedback, suggestions and discussions. If you notice any possible bugs, inaccuracies or have ideas for further improvement, I’d really appreciate hearing from you. Feel free to contact me via email (mariajozefinawicher@gmail.com) or on my social media profiles (X, Bluesky or Facebook)
 
             """
@@ -3798,6 +3798,7 @@ with about_tab:
 
         st.markdown("---")
 
+   
     st.markdown("### Connect with me")
 
     st.markdown(
@@ -3809,19 +3810,20 @@ with about_tab:
         unsafe_allow_html=True
     )
 
+    # Social media
     social_col1, social_col2, social_col3 = st.columns(3)
 
     with social_col1:
         st.link_button(
-            "ORCID ↗",
-            "https://orcid.org/0009-0005-9572-9164",
+            "X ↗",
+            "https://x.com/RoksolanaKot",
             use_container_width=True
         )
 
     with social_col2:
         st.link_button(
-            "X ↗",
-            "https://x.com/RoksolanaKot",
+            "Bluesky ↗",
+            "https://bsky.app/profile/mariawicher.bsky.social",
             use_container_width=True
         )
 
@@ -3829,5 +3831,31 @@ with about_tab:
         st.link_button(
             "Facebook ↗",
             "https://www.facebook.com/profile.php?id=100011454534281&locale=pl_PL",
+            use_container_width=True
+        )
+
+    # Scientific and development profiles
+    st.markdown(
+        """
+        <p style="color: #AAB4C8; margin-top: 12px; margin-bottom: 8px;">
+            Scientific & development profiles
+        </p>
+        """,
+        unsafe_allow_html=True
+    )
+
+    profile_col1, profile_col2 = st.columns(2)
+
+    with profile_col1:
+        st.link_button(
+            "ORCID ↗",
+            "https://orcid.org/0009-0005-9572-9164",
+            use_container_width=True
+        )
+
+    with profile_col2:
+        st.link_button(
+            "GitHub ↗",
+            "https://github.com/RoksolanaKot/",
             use_container_width=True
         )
