@@ -3427,14 +3427,12 @@ with orbit_tab:
 
     st.title("🌌 Orbit Viewer")
     st.markdown(
-        "Visualization of the spatial geometry of asteroid orbits "
-        "against a fixed reference frame consisting of the Sun and planets."
+        "Interactive 3D view of minor planet orbits within a fixed Solar System reference frame."
     )
 
     st.info(
-        "The Sun and the orbits of all eight planets are always visible as a reference frame. "
-        "Control asteroid visibility using the class filters and the individual-object "
-        "search. Clicking the legend does not hide orbits."
+        "The Sun and the orbits of all eight planets serve as a fixed reference frame and remain visible at all times. " 
+        "Use the class filters or object search to control which asteroids are shown (legend items are non-interactive)."
     )
 
     #generowanie orbit 3d - tylko jedno źródło orbital elements (JPL)
@@ -3454,9 +3452,8 @@ with orbit_tab:
 
     if missing_profile_columns:
         st.warning(
-            "The dataset does not contain the complete JPL solution fields "
-            "required for a scientifically consistent 3D orbit. The Orbit "
-            "Viewer will not substitute MPC catalogue values."
+            "Complete NASA/JPL SBDB orbital elements are missing from this dataset." 
+            "To maintain single-source integrity, MPC catalog values are not substituted."
         )
         for field in profile_element_map:
             available_orbits[field] = np.nan
@@ -3483,29 +3480,27 @@ with orbit_tab:
 
     if available_orbits.empty:
         st.warning(
-            "The current dataset contains no objects with all the "
-            "orbital elements required for 3D visualisation "
-            "(a, e, i, Ω, ω)."
+            "None of the selected objects have complete orbital elements (a, e, i, Ω, ω) for 3D visualization."
         )
     else:
         st.caption(
             f"Objects in the current set: **{len(df):,}** | "
-            f"Available for visualisation: **{len(available_orbits):,}** | "
+            f"Plotted: **{len(available_orbits):,}** | "
             f"Excluded: **{missing_count:,}**"
         )
         st.caption(
             "Orbital geometry uses the complete NASA/JPL SBDB solution "
             "(a, e, i, Ω, ω) from a single record and its associated epoch. "
-            "MPC-preferred catalogue values are not mixed into these curves."
+            "MPC-preferred catalog values are not mixed into these curves."
         )
 
         controls_left, controls_right = st.columns(2)
 
         with controls_left:
-            st.caption("The Sun and the orbits of all eight planets form a fixed reference frame.")
+            st.caption("Left-drag to rotate, right-drag to pan, scroll to zoom, and use the toolbar home icon to reset view.")
 
             color_by_class = st.checkbox(
-                "Colour orbits by JPL class",
+                "Color orbits by JPL class",
                 value=True,
                 key="orbit_color_by_class"
             )
@@ -3525,7 +3520,7 @@ with orbit_tab:
             )
 
             limit_orbits = st.checkbox(
-                "Limit the number of plotted orbits",
+                "Limit plotted orbits",
                 value=False,
                 key="orbit_limit_enabled"
             )
@@ -3555,12 +3550,12 @@ with orbit_tab:
         })
 
         chosen_plot_classes = st.multiselect(
-            "Additional JPL class filter for the plot",
+            "Filter by JPL class",
             options=known_classes,
             default=known_classes,
             key="orbit_jpl_class_filter",
             help=(
-                "This filter applies to the visualisation only. "
+                "This filter applies to the visualization only. "
                 "The main catalogue filters remain in the sidebar."
             )
         )
@@ -3591,7 +3586,7 @@ with orbit_tab:
                 key="orbit_excluded_objects",
                 help=(
                     "Start typing a provisional designation, asteroid number, or name. "
-                    "Selected objects will be excluded from the plot; the Sun and planets will remain visible."
+                    "Selected objects will be excluded from the plot."
                 )
             )
             excluded_designations = {
@@ -3635,7 +3630,7 @@ with orbit_tab:
                 f"{missing_count:,}"
             )
 
-            with st.expander("Table of objects included in the plot"):
+            with st.expander("Included objects"):
                 orbit_table = selected_orbits.copy()
                 if "jpl_class" in orbit_table.columns:
                     singular_class_labels = {
@@ -3673,28 +3668,25 @@ with orbit_tab:
                 )
 
 
-    with st.expander("Orbital visualisation methodology"):
+    with st.expander("Orbital visualization methodology"):
         st.markdown(
             """
-            - Each asteroid orbit is constructed exclusively from the complete
-              `a`, `e`, `i`, `Ω`, and `ω` set returned together by the NASA/JPL
-              SBDB Query API for that object. The associated JPL epoch is retained.
-            - MPC-preferred values used elsewhere in the catalogue are not mixed
-              with JPL elements when calculating or drawing a 3D orbit.
-            - The parameters `Ω` (longitude of the ascending node) and `ω`
-              (argument of perihelion) define the orientation of an orbit in space.
-            - The curves show the geometric shapes of Keplerian orbits, not the
-              current positions of objects along those orbits.
-            - This is not an n-body simulation or an orbital propagation over time.
-            - Planetary orbits are illustrative and serve only as reference points.
-              They should not be treated as precise ephemerides, nor should their
-              orientations be compared with asteroid elements without accounting
-              for the epoch and reference frame.
-            - This version plots closed elliptical orbits (`a > 0`, `0 ≤ e < 1`).
-              Objects with parabolic or hyperbolic orbits, or incomplete data,
-              are omitted.
-            - Orbits are grouped into Plotly traces by JPL class to reduce the
-              number of plot elements and improve performance.
+            - Asteroid orbits are plotted using the `a`, `e`, `i`, `Ω`, and `ω`
+              elements retrieved together from the NASA/JPL SBDB Query API. The
+              corresponding JPL epoch is used for each object.
+            - MPC orbital elements shown in the catalog are kept separate from the 
+              JPL values used by the Orbit Viewer.
+            - The longitude of the ascending node (`Ω`) and argument of
+              perihelion (`ω`) determine the orientation of an orbit.
+            - The viewer plots the geometric shapes of orbits, not the current positions of
+              asteroids along their orbits. It does not simulate gravitational 
+              interactions between bodies or propagate their orbits over time.
+            - Planetary orbits are included as visual references. Their positions and orientations 
+              are illustrative (not precise ephemerides). Direct comparisons with asteroid orbits should account 
+              for differences in epoch and reference frame.
+            - Only closed elliptical orbits are plotted (`a > 0`, `0 ≤ e < 1`). Objects with parabolic or hyperbolic trajectories, 
+              or with incomplete orbital elements, are excluded.
+            - To keep the plot responsive, orbits are grouped into Plotly traces by JPL class. 
             """
         )
 
@@ -3741,7 +3733,7 @@ with about_tab:
 
             AstroInfo is an independent project developed to combine the analysis of small Solar System bodies with data science and interactive visualization. Using data from the Minor Planet Center (MPC) and NASA/JPL SBDB, I've developed an application featuring monthly analysis of minor planet discoveries (across the entire dataset or selected orbit types). The application provides statistical summaries, identifies extreme values and generates discovery rankings for both provisionally designated and numbered objects. It enables exploration of orbital and physical parameter distributions as well. AstroInfo also features an interactive 3D Orbit Viewer, allowing users to visualize individual asteroids and selected groups. 
 
-            I’m always open to feedback, suggestions and discussions. If you notice any possible bugs, inaccuracies or have ideas for further improvement, I’d really appreciate hearing from you. Feel free to contact me via email (mariajozefinawicher@gmail.com) or on my social media profiles (X, Bluesky or Facebook)
+            I’m always open to feedback, suggestions and discussions. If you notice any possible bugs, inaccuracies or have ideas for further improvement, I’d really appreciate hearing from you. Feel free to contact me via email (mariajozefinawicher@gmail.com) or on my social media profiles (X, Bluesky or Facebook).
 
             """
         )
