@@ -2987,9 +2987,7 @@ with dashboard_tab:
     st.divider()
     st.header("Discovery Statistics")
     st.markdown(
-        "Two separate discovery rankings for the selected month and object classes: "
-        "provisional discoveries by MPC observatory, and numbered minor planets by "
-        "the discoverer/survey credited in official WGSBN/MPC data."
+        "Two separate discovery rankings for the selected month and object classes: provisional discoveries (assigned to a monthly ranking based on the date of the initial observation), and numbered minor planets grouped by the discoverer credited in official MPC/WGSBN records."
     )
 
     discovery_source_df = df.copy() if selected_classes else all_df.copy()
@@ -3000,7 +2998,6 @@ with dashboard_tab:
     st.caption(
         f"Objects in selected population: {expected_objects:,} "
         f"({'selected classes' if selected_classes else 'all classes'}). "
-        "Numbered and provisional objects are separated before any discovery lookup."
     )
 
     if st.button(
@@ -3030,7 +3027,7 @@ with dashboard_tab:
                 "checked": checked_objects
             }
         except Exception as error:
-            st.error("Could not retrieve MPC/WGSBN discovery data.")
+            st.error("Could not retrieve MPC/WGSBN discovery data. Please try again in a moment or refresh the cache.")
             st.exception(error)
         finally:
             discovery_progress.empty()
@@ -3046,10 +3043,10 @@ with dashboard_tab:
         failed_count = discovery_result["failed"]
         checked_count = discovery_result["checked"]
 
-        st.subheader("Provisional discoveries — observatory ranking")
-        st.caption("Only unnumbered objects are included. Each object is credited to the MPC station identified by its discovery observation.")
+        st.subheader("Provisional discoveries - observatory ranking")
+        st.caption("Includes only unnumbered objects, credited to the observatory from their initial observation.")
         if provisional_ranking.empty:
-            st.info("No confirmed provisional discovery records were found for this selection.")
+            st.info("No provisional discovery records were found.")
         else:
             top = provisional_ranking.head(15).sort_values("Discoveries", ascending=True)
             fig = px.bar(top, x="Discoveries", y="Observatory", orientation="h", text="Discoveries",
@@ -3076,10 +3073,10 @@ with dashboard_tab:
         st.dataframe(provisional_details, use_container_width=True, hide_index=True)
 
         st.divider()
-        st.subheader("Numbered minor planets — discoverer / survey ranking")
-        st.caption("Only permanently numbered objects are included. The ranking uses an official discoverer/survey credit when available; it never substitutes the discovery-site name for the discoverer.")
+        st.subheader("Numbered minor planets - discoverer ranking")
+        st.caption("Includes only objects with a permanent designation. The ranking uses an official discoverer credit when available.")
         if numbered_ranking.empty:
-            st.info("No numbered objects with a discoverer/survey credit were found in the retrieved official data.")
+            st.info("No numbered objects with a discoverer credit were found.")
         else:
             top = numbered_ranking.head(15).sort_values("Discoveries", ascending=True)
             fig = px.bar(top, x="Discoveries", y="Discoverer / survey", orientation="h", text="Discoveries",
