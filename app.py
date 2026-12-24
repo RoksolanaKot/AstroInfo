@@ -2946,7 +2946,7 @@ with dashboard_tab:
     #podsumowanie
 
     st.divider()
-    st.header("📈 Overview")
+    st.header("Overview")
 
     mpc_orbit_count = int(df["source"].isin(["MPC", "MPC + JPL"]).sum())
     jpl_match_count = int(df["jpl_match"].sum())
@@ -2961,7 +2961,7 @@ with dashboard_tab:
     #dostępność parameters
 
     st.subheader(
-        "Orbital parameter availability"
+        "Parameter availability"
     )
 
     columns = st.columns(6)
@@ -2978,14 +2978,14 @@ with dashboard_tab:
     )
 
     st.metric(
-        "Objects with all six orbital parameters",
+        "Complete parameter records",
         f"{complete_count:,}"
     )
 
 
     # statystyki odkryć - dwa niezależne rankingi
     st.divider()
-    st.header("🔭 Discovery Statistics")
+    st.header("Discovery Statistics")
     st.markdown(
         "Two separate discovery rankings for the selected month and object classes: "
         "provisional discoveries by MPC observatory, and numbered minor planets by "
@@ -3124,7 +3124,7 @@ with dashboard_tab:
 
     #ranking - peryhelium
     st.divider()
-    st.header("☀️ Perihelion distance (q)")
+    st.header("Perihelion distance (q)")
 
     col1, col2 = st.columns(2)
     with col1:
@@ -3135,7 +3135,7 @@ with dashboard_tab:
     #ranking - aphelium
 
     st.divider()
-    st.header("🌌 Aphelion distance (Q)")
+    st.header("Aphelion distance (Q)")
     col1, col2 = st.columns(2)
 
     with col1:
@@ -3147,7 +3147,7 @@ with dashboard_tab:
     #ranking - magnitudo
 
     st.divider()
-    st.header("✨ Absolute magnitude (H)")
+    st.header("Absolute magnitude (H)")
     col1, col2 = st.columns(2)
     with col1:
         show_ranking(df, "Lowest H value", "H", True, "mag")
@@ -3158,7 +3158,7 @@ with dashboard_tab:
     #dodatkowe parametry
 
     st.divider()
-    st.header("🛰️ Other orbital parameters")
+    st.header("Other orbital parameters")
     for field, title, unit in [
         ("a", "Semi-major axis (a)", "AU"),
         ("e", "Eccentricity (e)", ""),
@@ -3175,7 +3175,7 @@ with dashboard_tab:
     #histogramy
 
     st.divider()
-    st.header("📊 Orbital & physical parameter distributions")
+    st.header("Orbital & physical parameter distributions")
     tabs = st.tabs([
         "q - Perihelion",
         "Q - Aphelion",
@@ -3203,7 +3203,7 @@ with dashboard_tab:
 
     st.divider()
     st.header(
-        "🌠 Perihelion (q) – aphelion (Q) relationship")
+        "Perihelion (q) – aphelion (Q) relationship")
     show_scatter_plot(df)
 
 
@@ -3240,7 +3240,7 @@ with dashboard_tab:
     st.divider()
 
     st.header(
-        "📋 Asteroid catalogue"
+        "Asteroid catalog"
     )
 
     search = st.text_input(
@@ -3318,7 +3318,7 @@ with dashboard_tab:
 
     st.divider()
 
-    st.header("⬇️ Data export")
+    st.header("Data export")
 
     csv_filtered = visible_table.to_csv(
         index=False
