@@ -3113,11 +3113,11 @@ with dashboard_tab:
     with st.expander("How these rankings are calculated"):
         st.markdown(
             """
-            - **Provisional discoveries:** only objects without a permanent number are processed. AstroInfo checks the ADES discovery flag (`disc`) first and uses the OBS80 discovery asterisk as fallback. The MPC station code is resolved through the MPC Observatory Codes API.
-            - **Numbered minor planets:** only objects with a permanent number are processed. Discovery site and date come from the MPC `numberedmps.json.gz` register. The discoverer/survey is taken only from an explicit discoverer field in the MPC record or from WGSBN corrigenda fields (`updated_discoverer_n`). The site name is never used as a substitute.
-            - **Important data-coverage note:** WGSBN corrigenda are correction files, not a complete discoverer catalogue. The current implementation checks the COIAS-related archival batch and the latest corrigenda file. If no discoverer credit is present in those sources, the object remains visible in the details table as unavailable and is excluded from the numbered ranking. This avoids silently assigning an incorrect programme.
-            - Each object is counted once. The two populations are mutually exclusive.
-            - MPC/WGSBN source data is cached for 24 hours; use the app's cache refresh control to request the latest available data.
+            - **Provisional discoveries:** Includes only objects with provisional designation that are unnumbered. AstroInfo checks the ADES discovery flag (`disc`) first, falling back to the OBS80 discovery asterisk if needed, and resolves the station code via the MPC Observatory Codes API.
+            - **Numbered minor planets:** Only objects with a permanent designation are included. Discovery sites and dates come from the MPC `numberedmps.json.gz` register, while discoverer/survey credits are taken strictly from explicit discoverer fields or WGSBN corrigenda. Newly numbered objects from recent Discovery Circumstances are indexed without discoverer or discovery site - the JSON file updates after the next Minor Planet Circular.
+            - **Data coverage note:** WGSBN corrigenda only list corrections, not a full discoverer catalog. Right now, the app checks the COIAS archival batch and the latest corrigenda file. If no discoverer credit is found there, the object appears in the details table as unavailable and is skipped in the numbered ranking.
+            - Each object is counted once (applies to primary & secondary designations), and the two rankings do not overlap.
+            - MPC/WGSBN source data is cached for 24 hours. Use the cache refresh button in the app to fetch the latest data.
             """
         )
 
@@ -3307,7 +3307,7 @@ with dashboard_tab:
         f"of {len(df):,}."
     )
 
-    with st.expander("Open asteroid profile from the catalogue"):
+    with st.expander("Open asteroid profile from the catalog"):
         show_asteroid_profile(
             table,
             key_prefix="catalogue_asteroid_profile"
