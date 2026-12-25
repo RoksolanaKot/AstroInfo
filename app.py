@@ -2987,7 +2987,7 @@ with dashboard_tab:
     st.divider()
     st.header("Discovery Statistics")
     st.markdown(
-        "Two separate discovery rankings for the selected month and object classes: provisional discoveries (assigned to a monthly ranking based on the date of the initial observation), and numbered minor planets grouped by the discoverer credited in official MPC/WGSBN records."
+        "Two separate discovery rankings for the selected month and object classes: provisional discoveries (assigned to a monthly ranking based on the date of the initial observation), and numbered minor planets (grouped by the discoverer credited in official MPC/WGSBN records)."
     )
 
     discovery_source_df = df.copy() if selected_classes else all_df.copy()
