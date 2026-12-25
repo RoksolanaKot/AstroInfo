@@ -2641,7 +2641,7 @@ def show_asteroid_profile(data, key_prefix, default_designation=None):
     required = ["designation", "a", "e", "i", "Omega", "omega"]
     missing_columns = [column for column in required if column not in data.columns]
     if missing_columns:
-        st.info("The selected dataset does not contain all orbital elements needed for an orbit profile.")
+        st.info("The selected dataset is missing some orbital elements needed for an orbit profile.")
         return
 
     profile_data = data.copy()
@@ -2699,8 +2699,7 @@ def show_asteroid_profile(data, key_prefix, default_designation=None):
         for designation in labels.values()
     ):
         st.info(
-            "The ranked object does not have a complete JPL orbital solution "
-            "for a 3D profile. You can select another object with complete elements."
+            "The selected object does not have a complete JPL orbital solution. Choose another object from the list below."
         )
 
     selected_label = st.selectbox(
@@ -2739,7 +2738,7 @@ def show_asteroid_profile(data, key_prefix, default_designation=None):
     st.markdown(f"**{selected_label}**")
     st.caption(
         "The asteroid curve uses one complete JPL orbital solution. "
-        "Planetary curves are fixed illustrative reference orbits, not "
+        "Planetary curves are fixed illustrative reference orbits - not "
         "ephemerides propagated to the asteroid's epoch."
     )
 
@@ -2841,10 +2840,9 @@ selected_classes = st.sidebar.multiselect(
     options=list(MPC_CLASSES.keys()) + list(ORBITAL_GROUPS.keys()),
     default=[],
     help=(
-        "All objects are included by default. "
-        "You can select one or more classes; the results will be combined. "
-        "Hildas, Hungarias, and Phocaeas are filtered using ranges of "
-        "orbital elements, while Centaurs are filtered using the JPL CEN class."
+        "All objects are included by default."
+        "Select one or more classes to combine their results."
+        "Hildas, Hungarias, and Phocaeas are filtered by orbital element ranges, while Centaurs are filtered using the JPL CEN class."
     )
 )
 
@@ -2921,8 +2919,8 @@ except Exception as error:
 if df.empty:
 
     if selected_classes and not all_df.empty:
-        st.warning("No objects belonging to the selected class or classes were found for this month." )
-        st.caption(f"The full monthly catalogue contains {len(all_df):,} objects. Change the class selection to view other objects.")
+        st.warning("No objects matched your selected classes for this month." )
+        st.caption(f"The full monthly catalogue contains {len(all_df):,} objects. Adjust or clear the class filter to view them.")
     else:
         st.warning("No asteroids were found for the selected month." )
 
@@ -3341,7 +3339,7 @@ with dashboard_tab:
 
     with col2:
         st.download_button(
-            "Download the full monthly catalogue (CSV)",
+            "Download the full monthly catalog (CSV)",
             data=csv_all,
             file_name=f"AstroInfo_{year}_{month:02d}_all.csv",
             mime="text/csv",
@@ -3362,41 +3360,29 @@ with dashboard_tab:
 
         **MPC class filters**
 
-        - Standard classes are retrieved from the official MPC List API.
-          Additional populations use orbital data from the NASA/JPL SBDB.
-        - All objects discovered in the selected month are included by default.
-        - Multiple classes can be selected at the same time; their results are combined.
-        - Categories may overlap. For example, TNOs are also part of the broader
-          outer Solar System population.
-        - The “Distant Objects / Outer Solar System” filter corresponds to the MPC
-          `outers` list; TNOs also have a separate `tnos` list.
-        - Centaurs are identified using the JPL orbit class `CEN`.
-        - Hildas, Hungarias, and Phocaeas are selected using approximate ranges
-          of semi-major axis, eccentricity, and inclination. For Hildas, the filter
-          identifies candidates in the 3:2 resonance region with Jupiter; confirming
-          resonance requires dynamical analysis.
+        - By default, the dashboard displays all minor planets discovered in the selected month.
+        - Standard classes are retrieved from the official MPC List API – additional groups are filtered using data from the NASA/JPL SBDB.
+        - Multiple classes can be selected at the same time, and their results are combined. Note that categories may sometimes overlap (depending on the selection).
+        - The “Distant Objects / Outer Solar System” filter corresponds to the MPC  `outers` list - TNOs also have a separate `tnos` list. Centaurs are identified using the JPL orbit class `CEN`.
+        - Hildas, Hungarias, and Phocaeas are filtered using approximate ranges of semi-major axis (a), eccentricity (e), and inclination (i). For Hildas, the filter identifies candidates in the 3:2 resonance region with Jupiter (confirming  resonance requires dynamical analysis). This functionality is still in the beta-testing phase.
 
-        **MPC Observations and Observatory Codes APIs**
+        **MPC observations, observatory codes, and discovery statistics**
 
-        - MPC-flagged discovery observations (`disc`) are used to identify the discovery station.
-        - Observatory codes (`stn`) are resolved to registered observatory names.
-        - Each object is counted once, using its original provisional designation.
-        - The public API does not expose the original submission timestamp; the ranking
-          is based on the official discovery flag, not submission-time ordering.
+        - For provisionally designated objects, AstroInfo checks MPC discovery observations via the ADES discovery flag (`disc`) - falling back to the OBS80 discovery asterisk (`*`) when needed.
+        - Observatory codes (`stn`) are matched to registered observatory names using the MPC Observatory Codes API.
+        - Numbered minor planets are handled separately (using the MPC `numberedmps.json.gz` register and WGSBN corrigenda). These two discovery rankings never overlap.
+        - Each object is included once, using its primary provisional designation.
+        - The public API does not expose the original submission timestamp (the ranking is based on the official discovery flag, not submission-time).
 
         **NASA/JPL Small-Body Database**
 
-        - Bulk retrieval of orbital parameters.
-        - Matching by provisional designation or asteroid number.
-        - Filling in missing values.
-        - The SBDB Query API returns asteroid osculating elements at the standard
-          MPC epoch by default. AstroInfo now retrieves the epoch field (Julian
-          Date, TDB) for each JPL match; the epoch is object-specific, not one
-          common date for the whole monthly catalogue. The main catalogue keeps
-          its existing MPC-first values; the individual asteroid profile uses a
-          complete JPL element set corresponding to the displayed JPL epoch.
+        - Orbital parameters are retrieved in bulk from the SBDB Query API.
+        - Records are matched to MPC objects (by provisional or permanent designation).
+        - JPL values are used to supplement missing values in the catalog (where MPC data take precedence).
+        - By default, the SBDB Query API returns asteroid osculating elements at the standard MPC epoch. AstroInfo retrieves the epoch field (Julian Date, TDB) for each JPL match - the epoch is object-specific.
+        - Asteroid profiles and the 3D Orbit Viewer use a complete, self-consistent JPL orbital solution (corresponding to the displayed epoch).
 
-        **Analysed parameters**
+        **Analyzed parameters**
 
         - `q`- perihelion distance [AU].
         - `Q`- aphelion distance [AU].
@@ -3405,19 +3391,14 @@ with dashboard_tab:
         - `e`- eccentricity.
         - `i`- inclination [°].
 
-        The MPC catalogue is the basis of the discovery catalogue. Parameters
-        retrieved from the MPC take precedence over values from JPL.
+        The MPC catalog  is the basis of the discovery catalog.  Where available, parameters
+        from the MPC take precedence over values from JPL (though not every object has a complete parameter set).
 
-        Missing values are supplemented using matched JPL records. Not every
-        object necessarily has a complete set of parameters.
+        Histograms use equal-width numerical bins - arranged in ascending order
+        from left to right. Bins are left-closed, e.g. 5–10 means 5 ≤ x < 10.
 
-        Histograms use equal-width numerical bins, arranged in ascending order
-        from left to right.
-
-        Bins are left-closed, for example, 5–10 means 5 ≤ x < 10.
-
-        The month is determined from the half-month code in the MPC provisional
-        designation, not from the publication date or the date when a number was assigned.
+        The month is determined from the half-month code in the MPC primary provisional
+        designation (not from the publication date or the date when a number was assigned).
         """)
 
 with orbit_tab:
@@ -3450,7 +3431,7 @@ with orbit_tab:
     if missing_profile_columns:
         st.warning(
             "Complete NASA/JPL SBDB orbital elements are missing from this dataset." 
-            "To maintain single-source integrity, MPC catalog values are not substituted."
+            "To keep all orbital data from a single source, MPC catalog values are not used as a fallback."
         )
         for field in profile_element_map:
             available_orbits[field] = np.nan
